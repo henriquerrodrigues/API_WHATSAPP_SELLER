@@ -1,4 +1,4 @@
-using API_WHATSAPP_SELLER.Models;
+﻿using API_WHATSAPP_SELLER.Models;
 using System.Linq;
 
 namespace API_WHATSAPP_SELLER.Services
@@ -108,9 +108,6 @@ namespace API_WHATSAPP_SELLER.Services
             "Tivemos um problema ao concluir o seu cadastro. Pedimos desculpas! 🙏\n\n" +
             "Por favor, envie a foto da fachada novamente para tentarmos de novo.";
 
-        public const string CadastroConcluido =
-            "🎉 *Cadastro concluído com sucesso!* Seja bem-vindo(a)!\n\n" + Menu;
-
         public const string ErroIdentificacaoCliente =
             "Não conseguimos identificar o seu cadastro. Pedimos desculpas pelo transtorno! 🙏\n\n" +
             "Para continuarmos, por favor informe novamente o seu *CPF* ou *CNPJ*.";
@@ -119,85 +116,6 @@ namespace API_WHATSAPP_SELLER.Services
 
         public const string OpcaoInvalida =
             "Desculpe, não entendi a sua resposta. 🙂\n\n" + Menu;
-
-        // ---------- Novo pedido ----------
-
-        private const string ExemploItem = "Exemplo: _2x sorvete de chocolate_";
-
-        private const string ComoConcluirOuCancelar =
-            "Quando terminar, envie *terminar* para concluir o pedido.\n" +
-            "Se quiser desistir, envie *cancelar*.";
-
-        public const string NovoPedidoIniciado =
-            "🛒 *Novo pedido*\n\n" +
-            "Envie *um item por mensagem*, com a quantidade e o nome do produto.\n" +
-            ExemploItem + "\n\n" +
-            ComoConcluirOuCancelar;
-
-        public static string ItemAdicionado(string carrinho) =>
-            "✅ Item anotado!\n\n" +
-            "🛒 *Seu pedido até agora:*\n" + ListarItens(carrinho) + "\n\n" +
-            "Pode enviar o próximo item.\n" +
-            ComoConcluirOuCancelar;
-
-        public const string ItemFormatoInvalido =
-            "Não consegui entender esse item. 🤔\n\n" +
-            "Envie a *quantidade* seguida do *nome do produto*, um item por mensagem.\n" +
-            ExemploItem + "\n\n" +
-            ComoConcluirOuCancelar;
-
-        public const string ItemQuantidadeZero =
-            "A quantidade precisa ser de pelo menos *1 unidade*. Por favor, envie o item novamente.\n" +
-            ExemploItem;
-
-        public const string ItemQuantidadeMuitoAlta =
-            "A quantidade máxima por item é de *100 unidades*. Por favor, confira e envie o item novamente.\n" +
-            ExemploItem;
-
-        public const string PedidoSemItens =
-            "Seu pedido ainda não tem nenhum item. 🛒\n\n" +
-            "Envie pelo menos um item (exemplo: _2x sorvete de chocolate_) " +
-            "ou envie *cancelar* para voltar ao menu.";
-
-        public const string PedidoCancelado =
-            "Tudo bem, o pedido foi cancelado e nada foi enviado. 👍\n\n" + Menu;
-
-        public static string PedidoFinalizado(int numeroPedido, string carrinho) =>
-            "✅ *Pedido recebido com sucesso!* Obrigado pela preferência! 🙏\n\n" +
-            $"📦 *Número do pedido:* {numeroPedido}\n\n" +
-            "*Itens:*\n" + ListarItens(carrinho) + "\n\n" +
-            "Guarde esse número: com ele você acompanha o seu pedido a qualquer momento pela opção *2* do menu.\n\n" +
-            Menu;
-
-        public const string ErroAoRegistrarPedido =
-            "Desculpe, tivemos um problema ao registrar o seu pedido. 😕\n\n" +
-            "Não se preocupe: seus itens continuam salvos. " +
-            "Envie *terminar* para tentar novamente ou *cancelar* para desistir.";
-
-        // ---------- Acompanhar pedido ----------
-
-        private const string VoltarAoMenu = "Para voltar ao menu, envie *0*.";
-
-        public const string PedirNumeroPedido =
-            "📦 *Acompanhar pedido*\n\n" +
-            "Por favor, envie o *número do pedido* (ele foi informado quando você finalizou o pedido).\n" +
-            "Exemplo: _15_\n\n" +
-            VoltarAoMenu;
-
-        public const string NumeroPedidoInvalido =
-            "Por favor, envie apenas o *número* do pedido, sem letras ou símbolos.\n" +
-            "Exemplo: _15_\n\n" +
-            VoltarAoMenu;
-
-        public static string PedidoNaoEncontrado(int numeroPedido) =>
-            $"Não encontramos nenhum pedido com o número *{numeroPedido}*. 🤔\n\n" +
-            "Confira o número e envie novamente, ou envie *0* para voltar ao menu.";
-
-        public static string StatusPedido(string? codigo, string? status, DateTime data) =>
-            $"📦 *Pedido {codigo}*\n\n" +
-            $"• *Status:* {status ?? "Recebido"}\n" +
-            $"• *Feito em:* {data:dd/MM/yyyy} às {data:HH:mm}\n\n" +
-            "Posso ajudar em mais alguma coisa?\n\n" + Menu;
 
         // ---------- Aprovação do cadastro ----------
 
@@ -266,6 +184,9 @@ namespace API_WHATSAPP_SELLER.Services
         public const string PedidoConfirmado =
             "✅ Pedido confirmado! Já estamos enviando para a sua distribuidora. Você receberá o número em instantes.";
 
+        public const string PedidoCancelado =
+            "Tudo bem, o pedido foi cancelado e nada foi enviado. 👍\n\n" + Menu;
+
         public const string PedidoIndisponivel =
             "Esse pedido não está mais disponível. Para pedir de novo, escolha *1* no menu.\n\n" + Menu;
 
@@ -294,10 +215,5 @@ namespace API_WHATSAPP_SELLER.Services
                 (p.PED_TIPO == "reserva" ? " (reserva)" : ""));
             return "📦 *Seus últimos pedidos:*\n" + string.Join("\n", linhas) + "\n\n" + Menu;
         }
-
-        private static string ListarItens(string carrinho) =>
-            string.Join("\n", carrinho
-                .Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
-                .Select(item => $"• {item}"));
     }
 }

@@ -16,7 +16,6 @@ namespace API_WHATSAPP_SELLER.Tests.Services
         private readonly Mock<IEnvioMensagemService> _envioServiceMock = new();
         private readonly Mock<IConversaRepository> _conversaRepositoryMock = new();
         private readonly Mock<IClienteService> _clienteServiceMock = new();
-        private readonly Mock<IPedidoService> _pedidoServiceMock = new();
         private readonly Mock<IClienteRepository> _clienteRepositoryMock = new();
         private readonly Mock<IMidiaService> _midiaServiceMock = new();
         private readonly Mock<ICepService> _cepMock = new();
@@ -31,7 +30,6 @@ namespace API_WHATSAPP_SELLER.Tests.Services
                 _envioServiceMock.Object,
                 _conversaRepositoryMock.Object,
                 _clienteServiceMock.Object,
-                _pedidoServiceMock.Object,
                 _clienteRepositoryMock.Object,
                 _midiaServiceMock.Object,
                 _cepMock.Object,
@@ -164,187 +162,16 @@ namespace API_WHATSAPP_SELLER.Tests.Services
         }
 
         [Fact]
-        public async Task ProcessarMensagem_ItemFormatoNaoReconhecido_NaoAlteraUltimaMensagem()
-        {
-            var conversa = NovaConversa(EtapaConversa.NovoPedido);
-            conversa.CON_CLICODIGO = 1;
-            _conversaRepositoryMock.Setup(r => r.BuscaPorTelefone(conversa.CON_TELEFONE)).ReturnsAsync(conversa);
-            _pedidoServiceMock.Setup(s => s.ValidarLinhaItem("produto sem quantidade"))
-                .Returns(new ItemPedidoValidacao { Resultado = ItemPedidoValidacaoResultado.FormatoInvalido });
-
-            await Enviar(conversa.CON_TELEFONE, "produto sem quantidade");
-
-            conversa.CON_ULTIMA_MENSAGEM.Should().BeNullOrEmpty();
-            conversa.CON_ETAPA.Should().Be(EtapaConversa.NovoPedido);
-        }
-
-        [Fact]
-        public async Task ProcessarMensagem_ItemQuantidadeZeroOuAcimaDe100_CarrinhoNaoMuda()
-        {
-            var conversa = NovaConversa(EtapaConversa.NovoPedido);
-            conversa.CON_CLICODIGO = 1;
-            _conversaRepositoryMock.Setup(r => r.BuscaPorTelefone(conversa.CON_TELEFONE)).ReturnsAsync(conversa);
-            _pedidoServiceMock.Setup(s => s.ValidarLinhaItem("101x produto"))
-                .Returns(new ItemPedidoValidacao { Resultado = ItemPedidoValidacaoResultado.QuantidadeMuitoAlta });
-
-            await Enviar(conversa.CON_TELEFONE, "101x produto");
-
-            conversa.CON_ULTIMA_MENSAGEM.Should().BeNullOrEmpty();
-        }
-
-        [Fact]
-        public async Task ProcessarMensagem_TerminarSemItens_NaoCriaPedido()
-        {
-            var conversa = NovaConversa(EtapaConversa.NovoPedido);
-            conversa.CON_CLICODIGO = 1;
-            conversa.CON_ULTIMA_MENSAGEM = string.Empty;
-            _conversaRepositoryMock.Setup(r => r.BuscaPorTelefone(conversa.CON_TELEFONE)).ReturnsAsync(conversa);
-
-            await Enviar(conversa.CON_TELEFONE, "terminar");
-
-            _pedidoServiceMock.Verify(s => s.CreatePedidoAsync(It.IsAny<Pedido>()), Times.Never);
-        }
-
-        [Fact]
-        public async Task ProcessarMensagem_TerminarComClienteCodigoNulo_ReiniciaConversa()
-        {
-            var conversa = NovaConversa(EtapaConversa.NovoPedido);
-            conversa.CON_CLICODIGO = null;
-            _conversaRepositoryMock.Setup(r => r.BuscaPorTelefone(conversa.CON_TELEFONE)).ReturnsAsync(conversa);
-
-            await Enviar(conversa.CON_TELEFONE, "terminar");
-
-            conversa.CON_ETAPA.Should().Be(EtapaConversa.AguardandoCpf);
-        }
-
-        [Fact]
-        public async Task ProcessarMensagem_TerminarFalhaAoCriarPedido_MantemCarrinhoEAvisa()
-        {
-            var conversa = NovaConversa(EtapaConversa.NovoPedido);
-            conversa.CON_CLICODIGO = 7;
-            conversa.CON_ULTIMA_MENSAGEM = "2x pizza";
-            _conversaRepositoryMock.Setup(r => r.BuscaPorTelefone(conversa.CON_TELEFONE)).ReturnsAsync(conversa);
-            _pedidoServiceMock.Setup(s => s.CreatePedidoAsync(It.IsAny<Pedido>()))
-                .ThrowsAsync(new InvalidOperationException("banco fora"));
-
-            var act = () => Enviar(conversa.CON_TELEFONE, "terminar");
-
-            await act.Should().NotThrowAsync();
-            conversa.CON_ETAPA.Should().Be(EtapaConversa.NovoPedido);
-            conversa.CON_ULTIMA_MENSAGEM.Should().Be("2x pizza");
-            _conversaRepositoryMock.Verify(r => r.Atualizar(It.IsAny<Conversa>()), Times.Never);
-            _envioServiceMock.Verify(t => t.EnviarMensagem(conversa.CON_TELEFONE, MensagensBot.ErroAoRegistrarPedido), Times.Once);
-        }
-
-        [Fact]
         public async Task ProcessarMensagem_OpcaoMenuInvalida_EtapaNaoMuda()
         {
             var conversa = NovaConversa(EtapaConversa.MenuCliente);
+            conversa.CON_CLICODIGO = 9;
             _conversaRepositoryMock.Setup(r => r.BuscaPorTelefone(conversa.CON_TELEFONE)).ReturnsAsync(conversa);
 
             await Enviar(conversa.CON_TELEFONE, "9");
 
             conversa.CON_ETAPA.Should().Be(EtapaConversa.MenuCliente);
             _conversaRepositoryMock.Verify(r => r.Atualizar(It.IsAny<Conversa>()), Times.Never);
-        }
-
-        [Fact]
-        public async Task ProcessarMensagem_AcompanhamentoCodigoValidoExistente_RetornaStatus()
-        {
-            var conversa = NovaConversa(EtapaConversa.AcompanhandoPedido);
-            conversa.CON_CLICODIGO = 7;
-            _conversaRepositoryMock.Setup(r => r.BuscaPorTelefone(conversa.CON_TELEFONE)).ReturnsAsync(conversa);
-            _pedidoServiceMock.Setup(s => s.BuscarPorId(15)).ReturnsAsync(new Pedido
-            {
-                PED_CODIGO = "15",
-                PED_CLICODIGO = 7,
-                PED_STATUS = "Em preparo",
-                PED_DATA_PEDIDO = DateTime.Now
-            });
-
-            await Enviar(conversa.CON_TELEFONE, "15");
-
-            conversa.CON_ETAPA.Should().Be(EtapaConversa.MenuCliente);
-            _envioServiceMock.Verify(t => t.EnviarMensagem(conversa.CON_TELEFONE, It.Is<string>(m => m.Contains("Em preparo"))), Times.Once);
-        }
-
-        [Fact]
-        public async Task ProcessarMensagem_AcompanhamentoCodigoInexistente_RetornaNaoEncontrado()
-        {
-            var conversa = NovaConversa(EtapaConversa.AcompanhandoPedido);
-            _conversaRepositoryMock.Setup(r => r.BuscaPorTelefone(conversa.CON_TELEFONE)).ReturnsAsync(conversa);
-            _pedidoServiceMock.Setup(s => s.BuscarPorId(99)).ReturnsAsync((Pedido?)null);
-
-            await Enviar(conversa.CON_TELEFONE, "99");
-
-            _envioServiceMock.Verify(t => t.EnviarMensagem(conversa.CON_TELEFONE, It.Is<string>(m => m.Contains("Não encontramos"))), Times.Once);
-        }
-
-        [Fact]
-        public async Task ProcessarMensagem_AcompanhamentoPedidoDeOutroCliente_RetornaNaoEncontrado()
-        {
-            var conversa = NovaConversa(EtapaConversa.AcompanhandoPedido);
-            conversa.CON_CLICODIGO = 7;
-            _conversaRepositoryMock.Setup(r => r.BuscaPorTelefone(conversa.CON_TELEFONE)).ReturnsAsync(conversa);
-            _pedidoServiceMock.Setup(s => s.BuscarPorId(15)).ReturnsAsync(new Pedido
-            {
-                PED_CODIGO = "15",
-                PED_CLICODIGO = 8,
-                PED_STATUS = "Em preparo",
-                PED_DATA_PEDIDO = DateTime.Now
-            });
-
-            await Enviar(conversa.CON_TELEFONE, "15");
-
-            conversa.CON_ETAPA.Should().Be(EtapaConversa.AcompanhandoPedido);
-            _conversaRepositoryMock.Verify(r => r.Atualizar(It.IsAny<Conversa>()), Times.Never);
-            _envioServiceMock.Verify(t => t.EnviarMensagem(conversa.CON_TELEFONE, MensagensBot.PedidoNaoEncontrado(15)), Times.Once);
-            _envioServiceMock.Verify(t => t.EnviarMensagem(conversa.CON_TELEFONE, It.Is<string>(m => m.Contains("Em preparo"))), Times.Never);
-        }
-
-        [Fact]
-        public async Task ProcessarMensagem_AcompanhamentoSemClienteNaConversa_RetornaNaoEncontrado()
-        {
-            var conversa = NovaConversa(EtapaConversa.AcompanhandoPedido);
-            conversa.CON_CLICODIGO = null;
-            _conversaRepositoryMock.Setup(r => r.BuscaPorTelefone(conversa.CON_TELEFONE)).ReturnsAsync(conversa);
-            _pedidoServiceMock.Setup(s => s.BuscarPorId(15)).ReturnsAsync(new Pedido
-            {
-                PED_CODIGO = "15",
-                PED_CLICODIGO = 7,
-                PED_STATUS = "Em preparo",
-                PED_DATA_PEDIDO = DateTime.Now
-            });
-
-            await Enviar(conversa.CON_TELEFONE, "15");
-
-            conversa.CON_ETAPA.Should().Be(EtapaConversa.AcompanhandoPedido);
-            _conversaRepositoryMock.Verify(r => r.Atualizar(It.IsAny<Conversa>()), Times.Never);
-            _envioServiceMock.Verify(t => t.EnviarMensagem(conversa.CON_TELEFONE, MensagensBot.PedidoNaoEncontrado(15)), Times.Once);
-            _envioServiceMock.Verify(t => t.EnviarMensagem(conversa.CON_TELEFONE, It.Is<string>(m => m.Contains("Em preparo"))), Times.Never);
-        }
-
-        [Fact]
-        public async Task ProcessarMensagem_AcompanhamentoZero_VoltaMenu()
-        {
-            var conversa = NovaConversa(EtapaConversa.AcompanhandoPedido);
-            _conversaRepositoryMock.Setup(r => r.BuscaPorTelefone(conversa.CON_TELEFONE)).ReturnsAsync(conversa);
-
-            await Enviar(conversa.CON_TELEFONE, "0");
-
-            conversa.CON_ETAPA.Should().Be(EtapaConversa.MenuCliente);
-        }
-
-        [Fact]
-        public async Task ProcessarMensagem_AcompanhamentoTextoNaoNumerico_PedeNovamente()
-        {
-            var conversa = NovaConversa(EtapaConversa.AcompanhandoPedido);
-            _conversaRepositoryMock.Setup(r => r.BuscaPorTelefone(conversa.CON_TELEFONE)).ReturnsAsync(conversa);
-
-            await Enviar(conversa.CON_TELEFONE, "abc");
-
-            conversa.CON_ETAPA.Should().Be(EtapaConversa.AcompanhandoPedido);
-            _pedidoServiceMock.Verify(s => s.BuscarPorId(It.IsAny<int>()), Times.Never);
         }
 
         [Fact]
@@ -565,28 +392,6 @@ namespace API_WHATSAPP_SELLER.Tests.Services
         }
 
         [Fact]
-        public async Task FluxoFeliz_TelefoneNovoAteConfirmacaoDePedido_Antigo()
-        {
-            var telefone = "11988887777";
-            var conversa = new Conversa { CON_TELEFONE = telefone, CON_ETAPA = EtapaConversa.MenuCliente, CON_CLICODIGO = 42 };
-            _conversaRepositoryMock.Setup(r => r.BuscaPorTelefone(telefone)).ReturnsAsync(conversa);
-
-            await Enviar(telefone, "1");
-            conversa.CON_ETAPA.Should().Be(EtapaConversa.NovoPedido);
-
-            _pedidoServiceMock.Setup(s => s.ValidarLinhaItem("2x pizza"))
-                .Returns(new ItemPedidoValidacao { Resultado = ItemPedidoValidacaoResultado.Valido, LinhaNormalizada = "2X PIZZA" });
-            await Enviar(telefone, "2x pizza");
-            conversa.CON_ULTIMA_MENSAGEM.Should().Be("2x pizza");
-
-            _pedidoServiceMock.Setup(s => s.CreatePedidoAsync(It.IsAny<Pedido>())).ReturnsAsync(777);
-            await Enviar(telefone, "terminar");
-            conversa.CON_ETAPA.Should().Be(EtapaConversa.MenuCliente);
-            conversa.CON_ULTIMA_MENSAGEM.Should().BeNullOrEmpty();
-            _envioServiceMock.Verify(t => t.EnviarMensagem(telefone, It.Is<string>(m => m.Contains("777"))), Times.Once);
-        }
-
-        [Fact]
         public async Task ProcessarMensagem_FalhaNoEnvio_NaoPropagaEGravaConversa()
         {
             var conversa = NovaConversa(EtapaConversa.AguardandoNome);
@@ -656,7 +461,6 @@ namespace API_WHATSAPP_SELLER.Tests.Services
             _envioServiceMock.Verify(t => t.EnviarMensagem(
                 conversa.CON_TELEFONE,
                 It.Is<string>(m => m.EndsWith(MensagensBot.Menu))), Times.Once);
-            _pedidoServiceMock.Verify(s => s.ValidarLinhaItem(It.IsAny<string>()), Times.Never);
         }
 
         [Fact]
@@ -688,38 +492,6 @@ namespace API_WHATSAPP_SELLER.Tests.Services
 
             conversa.CON_STATUS.Should().Be(StatusConversa.Ativa);
             conversa.CON_ETAPA.Should().Be(EtapaConversa.MenuCliente);
-        }
-
-        [Fact]
-        public async Task ProcessarMensagem_NovoPedidoCancelar_LimpaCarrinhoEVoltaMenu()
-        {
-            var conversa = NovaConversa(EtapaConversa.NovoPedido);
-            conversa.CON_CLICODIGO = 7;
-            conversa.CON_ULTIMA_MENSAGEM = "2x pizza";
-            _conversaRepositoryMock.Setup(r => r.BuscaPorTelefone(conversa.CON_TELEFONE)).ReturnsAsync(conversa);
-
-            await Enviar(conversa.CON_TELEFONE, " Cancelar ");
-
-            conversa.CON_ETAPA.Should().Be(EtapaConversa.MenuCliente);
-            conversa.CON_ULTIMA_MENSAGEM.Should().BeEmpty();
-            _pedidoServiceMock.Verify(s => s.CreatePedidoAsync(It.IsAny<Pedido>()), Times.Never);
-            _envioServiceMock.Verify(t => t.EnviarMensagem(conversa.CON_TELEFONE, MensagensBot.PedidoCancelado), Times.Once);
-        }
-
-        [Fact]
-        public async Task ProcessarMensagem_ItemValido_MostraCarrinhoAcumulado()
-        {
-            var conversa = NovaConversa(EtapaConversa.NovoPedido);
-            conversa.CON_ULTIMA_MENSAGEM = "2x pizza";
-            _conversaRepositoryMock.Setup(r => r.BuscaPorTelefone(conversa.CON_TELEFONE)).ReturnsAsync(conversa);
-            _pedidoServiceMock.Setup(s => s.ValidarLinhaItem("1x refrigerante"))
-                .Returns(new ItemPedidoValidacao { Resultado = ItemPedidoValidacaoResultado.Valido });
-
-            await Enviar(conversa.CON_TELEFONE, "1x refrigerante");
-
-            _envioServiceMock.Verify(t => t.EnviarMensagem(
-                conversa.CON_TELEFONE,
-                It.Is<string>(m => m.Contains("• 2x pizza\n• 1x refrigerante"))), Times.Once);
         }
 
         [Fact]
@@ -873,6 +645,161 @@ namespace API_WHATSAPP_SELLER.Tests.Services
             _clienteServiceMock.Verify(s => s.RefazerCadastroAsync(It.Is<Cliente>(c => c.CLI_CODIGO == 9 && c.CLI_NUMERO == "5"), It.IsAny<FotoCliente>()), Times.Once);
             _clienteServiceMock.Verify(s => s.CreateClienteComFotoAsync(It.IsAny<Cliente>(), It.IsAny<FotoCliente>()), Times.Never);
             conversa.CON_ETAPA.Should().Be(EtapaConversa.AguardandoAprovacao);
+        }
+
+        private Conversa ConversaNoMenu()
+        {
+            var c = NovaConversa(EtapaConversa.MenuCliente);
+            c.CON_CLICODIGO = 9;
+            _conversaRepositoryMock.Setup(r => r.BuscaPorTelefone(c.CON_TELEFONE)).ReturnsAsync(c);
+            return c;
+        }
+
+        [Fact]
+        public async Task Menu1_EnviaLinkDoCatalogo()
+        {
+            var c = ConversaNoMenu();
+            _integBlindMock.Setup(i => i.GerarLinkCatalogoAsync(9, null)).ReturnsAsync(new LinkCatalogo(SituacaoLink.Ok, "https://cat/c/x"));
+
+            await Enviar(c.CON_TELEFONE, "1");
+
+            _envioServiceMock.Verify(e => e.EnviarMensagem(c.CON_TELEFONE, MensagensBot.LinkCatalogo("https://cat/c/x")), Times.Once);
+            c.CON_ETAPA.Should().Be(EtapaConversa.MenuCliente);
+        }
+
+        [Theory]
+        [InlineData(SituacaoLink.ClienteSemAcesso)]
+        [InlineData(SituacaoLink.Falha)]
+        public async Task Menu1_SemLink(SituacaoLink situacao)
+        {
+            var c = ConversaNoMenu();
+            _integBlindMock.Setup(i => i.GerarLinkCatalogoAsync(9, null)).ReturnsAsync(new LinkCatalogo(situacao, null));
+
+            await Enviar(c.CON_TELEFONE, "1");
+
+            var esperado = situacao == SituacaoLink.Falha ? MensagensBot.CatalogoFalha : MensagensBot.CatalogoIndisponivel;
+            _envioServiceMock.Verify(e => e.EnviarMensagem(c.CON_TELEFONE, esperado), Times.Once);
+        }
+
+        [Fact]
+        public async Task Menu2_ListaUltimosPedidos()
+        {
+            var c = ConversaNoMenu();
+            var pedidos = new List<PedidoResumo> { new() { PED_CODIGO = 42, PED_DATA_PEDIDO = new DateTime(2026, 11, 9), PED_BLING_SITUACAO = "Em aberto" } };
+            _pedidosCatalogoMock.Setup(p => p.UltimosAsync(9, 5)).ReturnsAsync(pedidos);
+
+            await Enviar(c.CON_TELEFONE, "2");
+
+            _envioServiceMock.Verify(e => e.EnviarMensagem(c.CON_TELEFONE, MensagensBot.MeusPedidos(pedidos)), Times.Once);
+        }
+
+        [Fact]
+        public async Task Menu_OpcaoInvalida_EtapaNaoMuda()
+        {
+            var c = ConversaNoMenu();
+
+            await Enviar(c.CON_TELEFONE, "9");
+
+            c.CON_ETAPA.Should().Be(EtapaConversa.MenuCliente);
+            _envioServiceMock.Verify(e => e.EnviarMensagem(c.CON_TELEFONE, MensagensBot.OpcaoInvalida), Times.Once);
+        }
+
+        private Conversa ConversaConfirmando()
+        {
+            var c = NovaConversa(EtapaConversa.AguardandoConfirmacaoPedido);
+            c.CON_CLICODIGO = 9;
+            c.CON_PEDCODIGO = 42;
+            _conversaRepositoryMock.Setup(r => r.BuscaPorTelefone(c.CON_TELEFONE)).ReturnsAsync(c);
+            return c;
+        }
+
+        [Fact]
+        public async Task Confirmacao1_ConfirmaEVoltaAoMenu()
+        {
+            var c = ConversaConfirmando();
+            _pedidosCatalogoMock.Setup(p => p.ConfirmarAsync(42, 9)).ReturnsAsync(true);
+
+            await Enviar(c.CON_TELEFONE, "1");
+
+            c.CON_ETAPA.Should().Be(EtapaConversa.MenuCliente);
+            c.CON_PEDCODIGO.Should().BeNull();
+            _envioServiceMock.Verify(e => e.EnviarMensagem(c.CON_TELEFONE, MensagensBot.PedidoConfirmado), Times.Once);
+        }
+
+        [Fact]
+        public async Task Confirmacao1_PedidoExpirado()
+        {
+            var c = ConversaConfirmando();
+            _pedidosCatalogoMock.Setup(p => p.ConfirmarAsync(42, 9)).ReturnsAsync(false);
+
+            await Enviar(c.CON_TELEFONE, "1");
+
+            c.CON_ETAPA.Should().Be(EtapaConversa.MenuCliente);
+            _envioServiceMock.Verify(e => e.EnviarMensagem(c.CON_TELEFONE, MensagensBot.PedidoIndisponivel), Times.Once);
+        }
+
+        [Fact]
+        public async Task Confirmacao2_EnviaLinkDeAlteracaoEFicaNaEtapa()
+        {
+            var c = ConversaConfirmando();
+            _integBlindMock.Setup(i => i.GerarLinkCatalogoAsync(9, 42)).ReturnsAsync(new LinkCatalogo(SituacaoLink.Ok, "https://cat/c/y"));
+
+            await Enviar(c.CON_TELEFONE, "2");
+
+            c.CON_ETAPA.Should().Be(EtapaConversa.AguardandoConfirmacaoPedido);
+            _envioServiceMock.Verify(e => e.EnviarMensagem(c.CON_TELEFONE, MensagensBot.LinkAlterar("https://cat/c/y")), Times.Once);
+        }
+
+        [Fact]
+        public async Task Confirmacao3_Cancela()
+        {
+            var c = ConversaConfirmando();
+            _pedidosCatalogoMock.Setup(p => p.CancelarAsync(42, 9)).ReturnsAsync(true);
+
+            await Enviar(c.CON_TELEFONE, "3");
+
+            c.CON_ETAPA.Should().Be(EtapaConversa.MenuCliente);
+            _envioServiceMock.Verify(e => e.EnviarMensagem(c.CON_TELEFONE, MensagensBot.PedidoCancelado), Times.Once);
+        }
+
+        [Fact]
+        public async Task Confirmacao_OpcaoInvalida_PermaneceNaEtapa()
+        {
+            var c = ConversaConfirmando();
+
+            await Enviar(c.CON_TELEFONE, "talvez");
+
+            c.CON_ETAPA.Should().Be(EtapaConversa.AguardandoConfirmacaoPedido);
+            _envioServiceMock.Verify(e => e.EnviarMensagem(c.CON_TELEFONE, MensagensBot.OpcaoConfirmacaoInvalida), Times.Once);
+        }
+
+        [Theory]
+        [InlineData(EtapaConversa.AguardandoAprovacao)]
+        [InlineData(EtapaConversa.AguardandoConfirmacaoPedido)]
+        public async Task Reabrir_PreservaEtapasQueEsperamAlgo(EtapaConversa etapa)
+        {
+            var c = NovaConversa(etapa);
+            c.CON_STATUS = StatusConversa.Finalizada;
+            c.CON_CLICODIGO = 9;
+            _conversaRepositoryMock.Setup(r => r.BuscaPorTelefone(c.CON_TELEFONE)).ReturnsAsync(c);
+
+            await Enviar(c.CON_TELEFONE, "oi");
+
+            c.CON_STATUS.Should().Be(StatusConversa.Ativa);
+            c.CON_ETAPA.Should().Be(etapa);
+        }
+
+        [Fact]
+        public async Task EtapaAntigaNovoPedido_CaiNoMenu()
+        {
+            var c = NovaConversa(EtapaConversa.NovoPedido);
+            c.CON_CLICODIGO = 9;
+            _conversaRepositoryMock.Setup(r => r.BuscaPorTelefone(c.CON_TELEFONE)).ReturnsAsync(c);
+
+            await Enviar(c.CON_TELEFONE, "2x pizza");
+
+            c.CON_ETAPA.Should().Be(EtapaConversa.MenuCliente);
+            _envioServiceMock.Verify(e => e.EnviarMensagem(c.CON_TELEFONE, MensagensBot.OpcaoInvalida), Times.Once);
         }
 
         [Theory]

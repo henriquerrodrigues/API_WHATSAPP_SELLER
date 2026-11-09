@@ -19,7 +19,6 @@ namespace API_WHATSAPP_SELLER.Services
         private readonly IEnvioMensagemService _envioService;
         private readonly IConversaRepository _conversaRepository;
         private readonly IClienteService _clienteService;
-        private readonly IPedidoService _pedidoService;
         private readonly IClienteRepository _clienteRepository;
         private readonly IMidiaService _midiaService;
         private readonly ICepService _cep;
@@ -36,7 +35,6 @@ namespace API_WHATSAPP_SELLER.Services
             IEnvioMensagemService envioService,
             IConversaRepository conversaRepository,
             IClienteService clienteService,
-            IPedidoService pedidoService,
             IClienteRepository clienteRepository,
             IMidiaService midiaService,
             ICepService cepService,
@@ -48,7 +46,6 @@ namespace API_WHATSAPP_SELLER.Services
             _envioService = envioService;
             _conversaRepository = conversaRepository;
             _clienteService = clienteService;
-            _pedidoService = pedidoService;
             _clienteRepository = clienteRepository;
             _midiaService = midiaService;
             _cep = cepService;
@@ -120,16 +117,13 @@ namespace API_WHATSAPP_SELLER.Services
                     await ProcessarEmAnalise(conversa, texto);
                     break;
 
-                case EtapaConversa.MenuCliente:
+                case EtapaConversa.AguardandoConfirmacaoPedido:
+                    await ProcessarConfirmacao(conversa, texto);
+                    break;
+
+                default:
+                    // MenuCliente e etapas antigas (NovoPedido, AcompanhandoPedido) caem no menu.
                     await ProcessarMenu(conversa, texto);
-                    break;
-
-                case EtapaConversa.NovoPedido:
-                    await ProcessarNovoPedido(conversa, texto);
-                    break;
-
-                case EtapaConversa.AcompanhandoPedido:
-                    await ProcessarAcompanhamentoPedido(conversa, texto);
                     break;
             }
         }
@@ -165,6 +159,13 @@ namespace API_WHATSAPP_SELLER.Services
         {
             conversa.CON_STATUS = StatusConversa.Ativa;
 
+            if (conversa.CON_ETAPA is EtapaConversa.AguardandoAprovacao or EtapaConversa.AguardandoConfirmacaoPedido)
+            {
+                await _conversaRepository.Atualizar(conversa);
+                await ProcessarMensagemNaEtapa(conversa, string.Empty); // análise: aviso; confirmação: opções
+                return;
+            }
+
             if (conversa.CON_CLICODIGO.HasValue)
             {
                 conversa.CON_ETAPA = EtapaConversa.MenuCliente;
@@ -178,6 +179,19 @@ namespace API_WHATSAPP_SELLER.Services
             await _conversaRepository.Atualizar(conversa);
 
             await Responder(conversa.CON_TELEFONE, MensagensBot.BoasVindas());
+        }
+
+        private async Task ProcessarMensagemNaEtapa(Conversa conversa, string texto)
+        {
+            switch (conversa.CON_ETAPA)
+            {
+                case EtapaConversa.AguardandoAprovacao:
+                    await ProcessarEmAnalise(conversa, texto);
+                    break;
+                case EtapaConversa.AguardandoConfirmacaoPedido:
+                    await Responder(conversa.CON_TELEFONE, MensagensBot.OpcaoConfirmacaoInvalida);
+                    break;
+            }
         }
 
         private async Task ProcessarCpf(Conversa conversa, string cpf)
@@ -476,173 +490,82 @@ namespace API_WHATSAPP_SELLER.Services
 
         private async Task ProcessarMenu(Conversa conversa, string opcao)
         {
+            if (!conversa.CON_CLICODIGO.HasValue)
+            {
+                conversa.CON_ETAPA = EtapaConversa.AguardandoCpf;
+                await _conversaRepository.Atualizar(conversa);
+                await Responder(conversa.CON_TELEFONE, MensagensBot.ErroIdentificacaoCliente);
+                return;
+            }
+            if (conversa.CON_ETAPA != EtapaConversa.MenuCliente)
+            {
+                conversa.CON_ETAPA = EtapaConversa.MenuCliente; // etapa antiga (pedido por texto) cai no menu
+                await _conversaRepository.Atualizar(conversa);
+            }
             switch (opcao.Trim())
             {
                 case "1":
-                    conversa.CON_ETAPA = EtapaConversa.NovoPedido;
-                    conversa.CON_ULTIMA_MENSAGEM = string.Empty; // Limpa o acumulador
-                    await _conversaRepository.Atualizar(conversa);
-
-                    await Responder(conversa.CON_TELEFONE, MensagensBot.NovoPedidoIniciado);
+                    await EnviarLink(conversa, null);
                     break;
-
                 case "2":
-                    conversa.CON_ETAPA = EtapaConversa.AcompanhandoPedido;
-                    await _conversaRepository.Atualizar(conversa);
-
-                    await Responder(conversa.CON_TELEFONE, MensagensBot.PedirNumeroPedido);
+                    var pedidos = await _pedidosCatalogo.UltimosAsync(conversa.CON_CLICODIGO.Value, 5);
+                    await Responder(conversa.CON_TELEFONE, MensagensBot.MeusPedidos(pedidos));
                     break;
-
                 default:
                     await Responder(conversa.CON_TELEFONE, MensagensBot.OpcaoInvalida);
                     break;
             }
         }
 
-        private async Task ProcessarNovoPedido(Conversa conversa, string mensagem)
+        private async Task EnviarLink(Conversa conversa, int? pedidoAlterar)
         {
-            var textoDigitado = mensagem.Trim();
-
-            // Desiste do pedido: descarta o carrinho e volta ao menu.
-            if (textoDigitado.Equals("cancelar", StringComparison.OrdinalIgnoreCase))
+            var link = await _integBlind.GerarLinkCatalogoAsync(conversa.CON_CLICODIGO!.Value, pedidoAlterar);
+            var texto = link.Situacao switch
             {
-                conversa.CON_ETAPA = EtapaConversa.MenuCliente;
-                conversa.CON_ULTIMA_MENSAGEM = string.Empty;
-                await _conversaRepository.Atualizar(conversa);
-
-                await Responder(conversa.CON_TELEFONE, MensagensBot.PedidoCancelado);
-                return;
-            }
-
-            // Se o cliente digitou "terminar", processamos o carrinho atual sem incluir a palavra "terminar"
-            if (textoDigitado.Equals("terminar", StringComparison.OrdinalIgnoreCase))
-            {
-                if (!conversa.CON_CLICODIGO.HasValue)
-                {
-                    await Responder(conversa.CON_TELEFONE, MensagensBot.ErroIdentificacaoCliente);
-                    conversa.CON_ETAPA = EtapaConversa.AguardandoCpf;
-                    conversa.CON_ULTIMA_MENSAGEM = string.Empty;
-                    await _conversaRepository.Atualizar(conversa);
-                    return;
-                }
-
-                var corpoPedido = conversa.CON_ULTIMA_MENSAGEM ?? string.Empty;
-
-                if (string.IsNullOrWhiteSpace(corpoPedido))
-                {
-                    await Responder(conversa.CON_TELEFONE, MensagensBot.PedidoSemItens);
-                    return;
-                }
-
-                var pedido = new Pedido
-                {
-                    PED_CLICODIGO = conversa.CON_CLICODIGO.Value,
-                    PED_CORPO = corpoPedido, // Contém apenas os produtos puros enviados anteriormente
-                    // Horário de Brasília: o container roda em UTC.
-                    PED_DATA_PEDIDO = DateTimeOffset.UtcNow.ToOffset(MensagensBot.FusoBrasilia).DateTime,
-                    PED_TOTAL = 0
-                };
-
-                int idPedidoGerado;
-                try
-                {
-                    idPedidoGerado = await _pedidoService.CreatePedidoAsync(pedido);
-                }
-                catch (Exception ex)
-                {
-                    // Carrinho e etapa ficam como estão: o cliente pode enviar "terminar" de novo.
-                    _logger.LogError(ex, "Falha ao criar pedido para {Telefone}", conversa.CON_TELEFONE);
-                    await Responder(conversa.CON_TELEFONE, MensagensBot.ErroAoRegistrarPedido);
-                    return;
-                }
-
-                conversa.CON_ETAPA = EtapaConversa.MenuCliente;
-                conversa.CON_ULTIMA_MENSAGEM = string.Empty; // Limpa o carrinho
-                await _conversaRepository.Atualizar(conversa);
-
-                await Responder(conversa.CON_TELEFONE, MensagensBot.PedidoFinalizado(idPedidoGerado, corpoPedido));
-                return;
-            }
-
-            // Se NÃO digitou terminar, valida o item antes de acumular.
-            var validacao = _pedidoService.ValidarLinhaItem(textoDigitado);
-
-            switch (validacao.Resultado)
-            {
-                case ItemPedidoValidacaoResultado.QuantidadeZero:
-                    await Responder(conversa.CON_TELEFONE, MensagensBot.ItemQuantidadeZero);
-                    return;
-
-                case ItemPedidoValidacaoResultado.QuantidadeMuitoAlta:
-                    await Responder(conversa.CON_TELEFONE, MensagensBot.ItemQuantidadeMuitoAlta);
-                    return;
-
-                case ItemPedidoValidacaoResultado.Valido:
-                    break;
-
-                default:
-                    await Responder(conversa.CON_TELEFONE, MensagensBot.ItemFormatoInvalido);
-                    return;
-            }
-
-            if (string.IsNullOrEmpty(conversa.CON_ULTIMA_MENSAGEM))
-            {
-                conversa.CON_ULTIMA_MENSAGEM = textoDigitado;
-            }
-            else
-            {
-                conversa.CON_ULTIMA_MENSAGEM += "\n" + textoDigitado;
-            }
-
-            await _conversaRepository.Atualizar(conversa);
-
-            await Responder(conversa.CON_TELEFONE, MensagensBot.ItemAdicionado(conversa.CON_ULTIMA_MENSAGEM));
+                SituacaoLink.Ok when pedidoAlterar.HasValue => MensagensBot.LinkAlterar(link.Url!),
+                SituacaoLink.Ok => MensagensBot.LinkCatalogo(link.Url!),
+                SituacaoLink.ClienteSemAcesso => MensagensBot.CatalogoIndisponivel,
+                _ => MensagensBot.CatalogoFalha
+            };
+            if (link.Situacao == SituacaoLink.ClienteSemAcesso)
+                _logger.LogWarning("IntegBlind recusou link para o cliente {Cliente}", conversa.CON_CLICODIGO);
+            await Responder(conversa.CON_TELEFONE, texto);
         }
 
-        private async Task ProcessarAcompanhamentoPedido(Conversa conversa, string mensagem)
+        private async Task ProcessarConfirmacao(Conversa conversa, string opcao)
         {
-            var textoDigitado = mensagem.Trim();
-
-            // Tenta converter o que o usuário digitou em um número de ID válido
-            if (!int.TryParse(textoDigitado, out var codigoPedido))
+            if (!conversa.CON_PEDCODIGO.HasValue || !conversa.CON_CLICODIGO.HasValue)
             {
-                await Responder(conversa.CON_TELEFONE, MensagensBot.NumeroPedidoInvalido);
+                await VoltarAoMenu(conversa, MensagensBot.PedidoIndisponivel);
                 return;
             }
-
-            if (codigoPedido == 0)
+            var pedido = conversa.CON_PEDCODIGO.Value;
+            var cliente = conversa.CON_CLICODIGO.Value;
+            switch (opcao.Trim())
             {
-                conversa.CON_ETAPA = EtapaConversa.MenuCliente;
-                await _conversaRepository.Atualizar(conversa);
-                await Responder(conversa.CON_TELEFONE, MensagensBot.Menu);
-                return;
+                case "1":
+                    var confirmado = await _pedidosCatalogo.ConfirmarAsync(pedido, cliente);
+                    await VoltarAoMenu(conversa, confirmado ? MensagensBot.PedidoConfirmado : MensagensBot.PedidoIndisponivel);
+                    break;
+                case "2":
+                    await EnviarLink(conversa, pedido);
+                    break;
+                case "3":
+                    var cancelado = await _pedidosCatalogo.CancelarAsync(pedido, cliente);
+                    await VoltarAoMenu(conversa, cancelado ? MensagensBot.PedidoCancelado : MensagensBot.PedidoIndisponivel);
+                    break;
+                default:
+                    await Responder(conversa.CON_TELEFONE, MensagensBot.OpcaoConfirmacaoInvalida);
+                    break;
             }
+        }
 
-            // Busca o pedido no banco pelo ID informado
-            var pedido = await _pedidoService.BuscarPorId(codigoPedido); // (Ou chame direto o repositório se preferir)
-
-            // Pedido de outro cliente recebe a mesma resposta de inexistente, para não revelar que o número existe.
-            // CON_CLICODIGO nulo nunca casa com PED_CLICODIGO.
-            if (pedido == null || pedido.PED_CLICODIGO != conversa.CON_CLICODIGO)
-            {
-                if (pedido != null)
-                {
-                    _logger.LogWarning(
-                        "Consulta de pedido {Pedido} de outro cliente por {Telefone}",
-                        codigoPedido, conversa.CON_TELEFONE);
-                }
-
-                await Responder(conversa.CON_TELEFONE, MensagensBot.PedidoNaoEncontrado(codigoPedido));
-                return;
-            }
-
-            // Retorna o status encontrado para o usuário e devolve ele para o menu
+        private async Task VoltarAoMenu(Conversa conversa, string mensagem)
+        {
             conversa.CON_ETAPA = EtapaConversa.MenuCliente;
+            conversa.CON_PEDCODIGO = null;
             await _conversaRepository.Atualizar(conversa);
-
-            await Responder(
-                conversa.CON_TELEFONE,
-                MensagensBot.StatusPedido(pedido.PED_CODIGO, pedido.PED_STATUS, pedido.PED_DATA_PEDIDO));
+            await Responder(conversa.CON_TELEFONE, mensagem);
         }
     }
 }
