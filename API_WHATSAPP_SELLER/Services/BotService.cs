@@ -175,9 +175,11 @@ namespace API_WHATSAPP_SELLER.Services
                 var prompt = conversa.CON_ETAPA switch
                 {
                     EtapaConversa.AguardandoCep => MensagensBot.PedirCep,
-                    EtapaConversa.AguardandoNumero => string.IsNullOrEmpty(parcial.Logradouro)
-                        ? MensagensBot.PedirNumeroERua
-                        : MensagensBot.PedirNumero(parcial),
+                    EtapaConversa.AguardandoNumero => !string.IsNullOrEmpty(parcial.Logradouro)
+                        ? MensagensBot.PedirNumero(parcial)
+                        : string.IsNullOrEmpty(parcial.Cidade)
+                            ? MensagensBot.PedirNumeroERua
+                            : MensagensBot.PedirRuaENumero(parcial),
                     _ => MensagensBot.PedirFotoFachada
                 };
                 await Responder(conversa.CON_TELEFONE, prompt);
@@ -323,9 +325,10 @@ namespace API_WHATSAPP_SELLER.Services
             conversa.CON_ETAPA = EtapaConversa.AguardandoNumero;
             await _conversaRepository.Atualizar(conversa);
             // CEP geral da cidade (sem logradouro): pede rua e número juntos.
-            await Responder(conversa.CON_TELEFONE, r.Situacao == SituacaoCep.Encontrado && !string.IsNullOrEmpty(endereco.Logradouro)
-                ? MensagensBot.PedirNumero(endereco)
-                : MensagensBot.PedirNumeroERua);
+            await Responder(conversa.CON_TELEFONE,
+                r.Situacao != SituacaoCep.Encontrado ? MensagensBot.PedirNumeroERua
+                : !string.IsNullOrEmpty(endereco.Logradouro) ? MensagensBot.PedirNumero(endereco)
+                : MensagensBot.PedirRuaENumero(endereco));
         }
 
         private async Task ProcessarNumero(Conversa conversa, string texto)

@@ -74,6 +74,10 @@ namespace API_WHATSAPP_SELLER.Services
             $"📍 *{e.Logradouro}, {e.Bairro} — {e.Cidade}/{e.Uf}*\n\n" +
             "*Passo 4 de 5:* envie o *número* e, se tiver, o complemento.\nExemplo: _123, sala 2_";
 
+        public static string PedirRuaENumero(EnderecoParcial e) =>
+            $"📍 *{e.Cidade}/{e.Uf}*\n\n*Passo 4 de 5:* esse CEP vale para a cidade toda. Envie o *nome da rua, o número* " +
+            "e, se tiver, o complemento.\nExemplo: _Rua das Flores 123, sala 2_";
+
         public const string PedirNumeroERua =
             "*Passo 4 de 5:* não conseguimos consultar o CEP agora. Envie o *nome da rua, o número* " +
             "e, se tiver, o complemento.\nExemplo: _Rua das Flores 123, sala 2_";

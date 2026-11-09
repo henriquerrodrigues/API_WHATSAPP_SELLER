@@ -815,7 +815,7 @@ namespace API_WHATSAPP_SELLER.Tests.Services
             var esperado = etapa switch
             {
                 EtapaConversa.AguardandoCep => MensagensBot.PedirCep,
-                EtapaConversa.AguardandoNumero => logradouro == "" ? MensagensBot.PedirNumeroERua : MensagensBot.PedirNumero(end),
+                EtapaConversa.AguardandoNumero => logradouro == "" ? MensagensBot.PedirRuaENumero(end) : MensagensBot.PedirNumero(end),
                 _ => MensagensBot.PedirFotoFachada
             };
             _envioServiceMock.Verify(e => e.EnviarMensagem(c.CON_TELEFONE, esperado), Times.Once);
@@ -830,7 +830,8 @@ namespace API_WHATSAPP_SELLER.Tests.Services
                 new EnderecoParcial { Cep = "98800000", Cidade = "Santo Ângelo", Uf = "RS" }));
 
             await Enviar(conversa.CON_TELEFONE, "98800000");
-            _envioServiceMock.Verify(e => e.EnviarMensagem(conversa.CON_TELEFONE, MensagensBot.PedirNumeroERua), Times.Once);
+            _envioServiceMock.Verify(e => e.EnviarMensagem(conversa.CON_TELEFONE,
+                MensagensBot.PedirRuaENumero(new EnderecoParcial { Cidade = "Santo Ângelo", Uf = "RS" })), Times.Once);
 
             await Enviar(conversa.CON_TELEFONE, "Rua X 12");
             var end = EnderecoParcial.De(conversa.CON_ULTIMA_MENSAGEM);
