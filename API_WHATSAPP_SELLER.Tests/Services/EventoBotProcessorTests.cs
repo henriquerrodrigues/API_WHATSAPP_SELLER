@@ -90,6 +90,7 @@ namespace API_WHATSAPP_SELLER.Tests.Services
         [Fact]
         public async Task SemConversa_UsaTelefoneDoClienteECriaConversa()
         {
+            _conversas.Setup(c => c.BuscaPorTelefone(It.IsAny<string>())).ReturnsAsync((Conversa?)null);
             _conversas.Setup(c => c.BuscaPorCliente(9)).ReturnsAsync((Conversa?)null);
             _clientes.Setup(c => c.GetByCodigoAsync(9)).ReturnsAsync(new Cliente { CLI_CODIGO = 9, CLI_TELEFONE = "55999990000" });
 
@@ -97,6 +98,58 @@ namespace API_WHATSAPP_SELLER.Tests.Services
 
             _conversas.Verify(c => c.Criar(It.Is<Conversa>(x => x.CON_TELEFONE == "whatsapp:+5555999990000" && x.CON_CLICODIGO == 9)), Times.Once);
             _envio.Verify(e => e.EnviarMensagem("whatsapp:+5555999990000", It.IsAny<string>()), Times.Once);
+        }
+
+        [Fact]
+        public async Task SemConversaPorCliente_ReusaConversaPorTelefone()
+        {
+            var existente = new Conversa { CON_CODIGO = 7, CON_TELEFONE = "whatsapp:+5555999990000", CON_ETAPA = EtapaConversa.MenuCliente };
+            _conversas.Setup(c => c.BuscaPorCliente(9)).ReturnsAsync((Conversa?)null);
+            _conversas.Setup(c => c.BuscaPorTelefone("whatsapp:+5555999990000")).ReturnsAsync(existente);
+            _clientes.Setup(c => c.GetByCodigoAsync(9)).ReturnsAsync(new Cliente { CLI_CODIGO = 9, CLI_TELEFONE = "(55) 99999-0000" });
+
+            await _sut.ProcessarAsync(Evento(TipoEventoBot.PedidoStatus, "{\"pedido\":42,\"tipo\":\"normal\",\"numeroBling\":\"1\",\"situacao\":\"X\"}"));
+
+            existente.CON_CLICODIGO.Should().Be(9);
+            _conversas.Verify(c => c.Atualizar(existente), Times.Once);
+            _conversas.Verify(c => c.Criar(It.IsAny<Conversa>()), Times.Never);
+            _envio.Verify(e => e.EnviarMensagem("whatsapp:+5555999990000", It.IsAny<string>()), Times.Once);
+        }
+
+        [Fact]
+        public async Task TelefoneVazio_Lanca()
+        {
+            _conversas.Setup(c => c.BuscaPorCliente(9)).ReturnsAsync((Conversa?)null);
+            _clientes.Setup(c => c.GetByCodigoAsync(9)).ReturnsAsync(new Cliente { CLI_CODIGO = 9, CLI_TELEFONE = "" });
+            await FluentActions.Invoking(() => _sut.ProcessarAsync(Evento(TipoEventoBot.PedidoStatus, "{}"))).Should().ThrowAsync<InvalidOperationException>();
+        }
+
+        [Fact]
+        public async Task AprovadoRefazendo_VaiParaMenu()
+        {
+            _conversa.CON_ETAPA = EtapaConversa.AguardandoCep;
+            _conversa.CON_ULTIMA_MENSAGEM = new EnderecoParcial { Refazendo = true }.ParaJson();
+            await _sut.ProcessarAsync(Evento(TipoEventoBot.CadastroAprovado, "{\"distribuidora\":\"X\"}"));
+            _conversa.CON_ETAPA.Should().Be(EtapaConversa.MenuCliente);
+            _conversa.CON_ULTIMA_MENSAGEM.Should().BeNull();
+        }
+
+        [Fact]
+        public async Task AprovadoForaDaAnalise_MantemEtapaEEnvia()
+        {
+            _conversa.CON_ETAPA = EtapaConversa.AguardandoConfirmacaoPedido;
+            await _sut.ProcessarAsync(Evento(TipoEventoBot.CadastroAprovado, "{\"distribuidora\":\"X\"}"));
+            _conversa.CON_ETAPA.Should().Be(EtapaConversa.AguardandoConfirmacaoPedido);
+            _conversas.Verify(c => c.Atualizar(It.IsAny<Conversa>()), Times.Never);
+            _envio.Verify(e => e.EnviarMensagem(_conversa.CON_TELEFONE, MensagensBot.CadastroAprovado("X")), Times.Once);
+        }
+
+        [Fact]
+        public async Task ConfirmacaoRepetida_NaoCancelaMesmoPedido()
+        {
+            _conversa.CON_PEDCODIGO = 42;
+            await _sut.ProcessarAsync(Evento(TipoEventoBot.PedidoAguardandoConfirmacao, "{\"pedido\":42,\"total\":1,\"itens\":[]}"));
+            _pedidos.Verify(p => p.CancelarAsync(It.IsAny<int>(), It.IsAny<int>()), Times.Never);
         }
 
         [Fact]

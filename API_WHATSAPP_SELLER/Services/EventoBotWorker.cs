@@ -42,8 +42,12 @@ namespace API_WHATSAPP_SELLER.Services
 
         public static async Task RodarCicloAsync(IEventoBotRepository repo, Func<EventoBot, Task> processar, ILogger logger)
         {
+            // Falhou: eventos seguintes do mesmo cliente esperam (ordem por cliente).
+            var bloqueados = new HashSet<int>();
             foreach (var ev in await repo.PendentesAsync(Lote))
             {
+                if (bloqueados.Contains(ev.IBEB_Cli_Codigo))
+                    continue;
                 try
                 {
                     await processar(ev);
@@ -51,6 +55,7 @@ namespace API_WHATSAPP_SELLER.Services
                 }
                 catch (Exception ex)
                 {
+                    bloqueados.Add(ev.IBEB_Cli_Codigo);
                     logger.LogError(ex, "Evento {Id} ({Tipo}) falhou", ev.IBEB_Codigo, ev.IBEB_Tipo);
                     await repo.MarcarErroAsync(ev.IBEB_Codigo, ex.Message, MaxTentativas);
                 }

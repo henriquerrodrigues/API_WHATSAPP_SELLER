@@ -33,7 +33,7 @@ namespace API_WHATSAPP_SELLER.Services
             {
                 case TipoEventoBot.CadastroAprovado:
                     var aprovado = ev.Payload<PayloadAprovado>();
-                    if (conversa.CON_ETAPA == EtapaConversa.AguardandoAprovacao)
+                    if (conversa.CON_ETAPA == EtapaConversa.AguardandoAprovacao || EnderecoParcial.De(conversa.CON_ULTIMA_MENSAGEM).Refazendo)
                     {
                         conversa.CON_ETAPA = EtapaConversa.MenuCliente;
                         conversa.CON_ULTIMA_MENSAGEM = null;
@@ -94,9 +94,24 @@ namespace API_WHATSAPP_SELLER.Services
 
             var cliente = await _clientes.GetByCodigoAsync(clienteId)
                 ?? throw new InvalidOperationException($"cliente {clienteId} não existe");
+            var digitos = new string((cliente.CLI_TELEFONE ?? "").Where(char.IsDigit).ToArray());
+            if ((digitos.Length == 12 || digitos.Length == 13) && digitos.StartsWith("55"))
+                digitos = digitos[2..];
+            if (digitos.Length == 0)
+                throw new InvalidOperationException($"cliente {clienteId} sem telefone");
+            var telefone = $"whatsapp:+55{digitos}";
+
+            var porTelefone = await _conversas.BuscaPorTelefone(telefone);
+            if (porTelefone != null)
+            {
+                porTelefone.CON_CLICODIGO = clienteId;
+                await _conversas.Atualizar(porTelefone);
+                return porTelefone;
+            }
+
             conversa = new Conversa
             {
-                CON_TELEFONE = $"whatsapp:+55{cliente.CLI_TELEFONE}",
+                CON_TELEFONE = telefone,
                 CON_CLICODIGO = clienteId,
                 CON_ETAPA = EtapaConversa.MenuCliente,
                 CON_STATUS = StatusConversa.Finalizada
