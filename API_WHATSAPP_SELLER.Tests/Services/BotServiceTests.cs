@@ -355,7 +355,7 @@ namespace API_WHATSAPP_SELLER.Tests.Services
         }
 
         [Fact]
-        public async Task FluxoFeliz_TelefoneNovoAteConfirmacaoDePedido()
+        public async Task FluxoFeliz_TelefoneNovoAteAguardandoAprovacao()
         {
             var telefone = "11988887777";
 
@@ -622,13 +622,17 @@ namespace API_WHATSAPP_SELLER.Tests.Services
             conversa.CON_ULTIMA_MENSAGEM = BotService.MarcaRecusado;
             _conversaRepositoryMock.Setup(r => r.BuscaPorTelefone(conversa.CON_TELEFONE)).ReturnsAsync(conversa);
 
-            await Enviar(conversa.CON_TELEFONE, "2");
-            _envioServiceMock.Verify(e => e.EnviarMensagem(conversa.CON_TELEFONE, MensagensBot.AtendenteVaiFalar), Times.Once);
-            conversa.CON_ETAPA.Should().Be(EtapaConversa.AguardandoAprovacao);
-
             await Enviar(conversa.CON_TELEFONE, "1");
             conversa.CON_ETAPA.Should().Be(EtapaConversa.AguardandoCep);
             conversa.CON_ULTIMA_MENSAGEM.Should().Be(BotService.MarcaRefazendo);
+
+            var outra = NovaConversa(EtapaConversa.AguardandoAprovacao, "11888888888");
+            outra.CON_ULTIMA_MENSAGEM = BotService.MarcaRecusado;
+            _conversaRepositoryMock.Setup(r => r.BuscaPorTelefone(outra.CON_TELEFONE)).ReturnsAsync(outra);
+
+            await Enviar(outra.CON_TELEFONE, "2");
+            _envioServiceMock.Verify(e => e.EnviarMensagem(outra.CON_TELEFONE, MensagensBot.AtendenteVaiFalar), Times.Once);
+            outra.CON_ETAPA.Should().Be(EtapaConversa.AguardandoAprovacao);
         }
 
         [Fact]
@@ -774,9 +778,9 @@ namespace API_WHATSAPP_SELLER.Tests.Services
         }
 
         [Theory]
-        [InlineData(EtapaConversa.AguardandoAprovacao)]
-        [InlineData(EtapaConversa.AguardandoConfirmacaoPedido)]
-        public async Task Reabrir_PreservaEtapasQueEsperamAlgo(EtapaConversa etapa)
+        [InlineData(EtapaConversa.AguardandoAprovacao, MensagensBot.AindaEmAnalise)]
+        [InlineData(EtapaConversa.AguardandoConfirmacaoPedido, MensagensBot.OpcaoConfirmacaoInvalida)]
+        public async Task Reabrir_PreservaEtapasQueEsperamAlgo(EtapaConversa etapa, string mensagem)
         {
             var c = NovaConversa(etapa);
             c.CON_STATUS = StatusConversa.Finalizada;
@@ -787,6 +791,185 @@ namespace API_WHATSAPP_SELLER.Tests.Services
 
             c.CON_STATUS.Should().Be(StatusConversa.Ativa);
             c.CON_ETAPA.Should().Be(etapa);
+            _envioServiceMock.Verify(e => e.EnviarMensagem(c.CON_TELEFONE, mensagem), Times.Once);
+        }
+
+        [Theory]
+        [InlineData(EtapaConversa.AguardandoCep, "")]
+        [InlineData(EtapaConversa.AguardandoNumero, "Rua A")]
+        [InlineData(EtapaConversa.AguardandoNumero, "")]
+        [InlineData(EtapaConversa.AguardandoFotoFachada, "Rua A")]
+        public async Task Reabrir_RefazendoCadastro_MantemEtapaEReenviaPasso(EtapaConversa etapa, string logradouro)
+        {
+            var c = NovaConversa(etapa);
+            c.CON_STATUS = StatusConversa.Finalizada;
+            c.CON_CLICODIGO = 9;
+            var end = new EnderecoParcial { Cep = "98801000", Logradouro = logradouro, Bairro = "Centro", Cidade = "X", Uf = "RS", Refazendo = true };
+            c.CON_ULTIMA_MENSAGEM = end.ParaJson();
+            _conversaRepositoryMock.Setup(r => r.BuscaPorTelefone(c.CON_TELEFONE)).ReturnsAsync(c);
+
+            await Enviar(c.CON_TELEFONE, "oi");
+
+            c.CON_STATUS.Should().Be(StatusConversa.Ativa);
+            c.CON_ETAPA.Should().Be(etapa);
+            var esperado = etapa switch
+            {
+                EtapaConversa.AguardandoCep => MensagensBot.PedirCep,
+                EtapaConversa.AguardandoNumero => logradouro == "" ? MensagensBot.PedirNumeroERua : MensagensBot.PedirNumero(end),
+                _ => MensagensBot.PedirFotoFachada
+            };
+            _envioServiceMock.Verify(e => e.EnviarMensagem(c.CON_TELEFONE, esperado), Times.Once);
+        }
+
+        [Fact]
+        public async Task Cep_SemLogradouro_PedeRuaENumeroEGuardaTextoComoLogradouro()
+        {
+            var conversa = NovaConversa(EtapaConversa.AguardandoCep);
+            _conversaRepositoryMock.Setup(r => r.BuscaPorTelefone(conversa.CON_TELEFONE)).ReturnsAsync(conversa);
+            _cepMock.Setup(c => c.ConsultarAsync("98800000")).ReturnsAsync(new ResultadoCep(SituacaoCep.Encontrado,
+                new EnderecoParcial { Cep = "98800000", Cidade = "Santo Ângelo", Uf = "RS" }));
+
+            await Enviar(conversa.CON_TELEFONE, "98800000");
+            _envioServiceMock.Verify(e => e.EnviarMensagem(conversa.CON_TELEFONE, MensagensBot.PedirNumeroERua), Times.Once);
+
+            await Enviar(conversa.CON_TELEFONE, "Rua X 12");
+            var end = EnderecoParcial.De(conversa.CON_ULTIMA_MENSAGEM);
+            end.Logradouro.Should().Be("Rua X 12");
+            end.Cidade.Should().Be("Santo Ângelo");
+            end.Cep.Should().Be("98800000");
+            conversa.CON_ETAPA.Should().Be(EtapaConversa.AguardandoFotoFachada);
+        }
+
+        [Fact]
+        public async Task Refazendo_RefazerRetornaFalse_PendenteTrataComoSucesso()
+        {
+            var conversa = ConversaAguardandoFoto();
+            conversa.CON_CLICODIGO = 9;
+            conversa.CON_ULTIMA_MENSAGEM = new EnderecoParcial { Cep = "98801000", Refazendo = true }.ParaJson();
+            _midiaServiceMock.Setup(m => m.BaixarAsync(UrlFoto, It.IsAny<CancellationToken>())).ReturnsAsync(new MidiaBaixada { Conteudo = new byte[] { 1 } });
+            _clienteServiceMock.Setup(s => s.RefazerCadastroAsync(It.IsAny<Cliente>(), It.IsAny<FotoCliente>())).ReturnsAsync(false);
+            _clienteServiceMock.Setup(s => s.BuscaPorCpf("12345678900")).ReturnsAsync(new Cliente { CLI_CODIGO = 9, CLI_STATUS_APROVACAO = StatusAprovacao.Pendente });
+
+            await Enviar(conversa.CON_TELEFONE, "", Foto());
+
+            conversa.CON_ETAPA.Should().Be(EtapaConversa.AguardandoAprovacao);
+            _envioServiceMock.Verify(e => e.EnviarMensagem(conversa.CON_TELEFONE, MensagensBot.CadastroEmAnalise), Times.Once);
+        }
+
+        [Fact]
+        public async Task Refazendo_RefazerRetornaFalse_AprovadoVaiParaMenu()
+        {
+            var conversa = ConversaAguardandoFoto();
+            conversa.CON_CLICODIGO = 9;
+            conversa.CON_ULTIMA_MENSAGEM = new EnderecoParcial { Cep = "98801000", Refazendo = true }.ParaJson();
+            _midiaServiceMock.Setup(m => m.BaixarAsync(UrlFoto, It.IsAny<CancellationToken>())).ReturnsAsync(new MidiaBaixada { Conteudo = new byte[] { 1 } });
+            _clienteServiceMock.Setup(s => s.RefazerCadastroAsync(It.IsAny<Cliente>(), It.IsAny<FotoCliente>())).ReturnsAsync(false);
+            _clienteServiceMock.Setup(s => s.BuscaPorCpf("12345678900")).ReturnsAsync(new Cliente { CLI_CODIGO = 9, CLI_NOME = "F", CLI_STATUS_APROVACAO = StatusAprovacao.Aprovado });
+
+            await Enviar(conversa.CON_TELEFONE, "", Foto());
+
+            conversa.CON_ETAPA.Should().Be(EtapaConversa.MenuCliente);
+            _envioServiceMock.Verify(e => e.EnviarMensagem(conversa.CON_TELEFONE, MensagensBot.ClienteEncontrado("F")), Times.Once);
+        }
+
+        [Fact]
+        public async Task Refazendo_SemClicodigo_BuscaPorCpfEUsaCodigoExistente()
+        {
+            var conversa = ConversaAguardandoFoto();
+            conversa.CON_CLICODIGO = null;
+            conversa.CON_ULTIMA_MENSAGEM = new EnderecoParcial { Cep = "98801000", Refazendo = true }.ParaJson();
+            _midiaServiceMock.Setup(m => m.BaixarAsync(UrlFoto, It.IsAny<CancellationToken>())).ReturnsAsync(new MidiaBaixada { Conteudo = new byte[] { 1 } });
+            _clienteServiceMock.Setup(s => s.BuscaPorCpf("12345678900")).ReturnsAsync(new Cliente { CLI_CODIGO = 15, CLI_STATUS_APROVACAO = StatusAprovacao.Recusado });
+            _clienteServiceMock.Setup(s => s.RefazerCadastroAsync(It.IsAny<Cliente>(), It.IsAny<FotoCliente>())).ReturnsAsync(true);
+
+            await Enviar(conversa.CON_TELEFONE, "", Foto());
+
+            _clienteServiceMock.Verify(s => s.RefazerCadastroAsync(It.Is<Cliente>(c => c.CLI_CODIGO == 15), It.IsAny<FotoCliente>()), Times.Once);
+            _clienteServiceMock.Verify(s => s.CreateClienteComFotoAsync(It.IsAny<Cliente>(), It.IsAny<FotoCliente>()), Times.Never);
+            conversa.CON_CLICODIGO.Should().Be(15);
+            conversa.CON_ETAPA.Should().Be(EtapaConversa.AguardandoAprovacao);
+        }
+
+        [Fact]
+        public async Task Refazendo_SemClicodigoENemClienteNoCpf_Cria()
+        {
+            var conversa = ConversaAguardandoFoto();
+            conversa.CON_ULTIMA_MENSAGEM = new EnderecoParcial { Cep = "98801000", Refazendo = true }.ParaJson();
+            _midiaServiceMock.Setup(m => m.BaixarAsync(UrlFoto, It.IsAny<CancellationToken>())).ReturnsAsync(new MidiaBaixada { Conteudo = new byte[] { 1 } });
+            _clienteServiceMock.Setup(s => s.CreateClienteComFotoAsync(It.IsAny<Cliente>(), It.IsAny<FotoCliente>())).ReturnsAsync(30);
+
+            await Enviar(conversa.CON_TELEFONE, "", Foto());
+
+            conversa.CON_CLICODIGO.Should().Be(30);
+            _clienteServiceMock.Verify(s => s.RefazerCadastroAsync(It.IsAny<Cliente>(), It.IsAny<FotoCliente>()), Times.Never);
+        }
+
+        [Fact]
+        public async Task CpfPendente_AvisaUmaVezEOProximoOiFicaCalado()
+        {
+            var conversa = NovaConversa(EtapaConversa.AguardandoCpf);
+            _conversaRepositoryMock.Setup(r => r.BuscaPorTelefone(conversa.CON_TELEFONE)).ReturnsAsync(conversa);
+            _clienteServiceMock.Setup(s => s.BuscaPorCpf("12345678900")).ReturnsAsync(new Cliente { CLI_CODIGO = 1, CLI_CPFCNPJ = "12345678900" });
+
+            await Enviar(conversa.CON_TELEFONE, "12345678900");
+            await Enviar(conversa.CON_TELEFONE, "oi");
+
+            _envioServiceMock.Verify(e => e.EnviarMensagem(conversa.CON_TELEFONE, MensagensBot.AindaEmAnalise), Times.Once);
+        }
+
+        [Fact]
+        public async Task Recusado_OpcaoInvalida_ReenviaMotivo()
+        {
+            var conversa = NovaConversa(EtapaConversa.AguardandoAprovacao);
+            conversa.CON_CPF = "12345678900";
+            conversa.CON_ULTIMA_MENSAGEM = BotService.MarcaRecusado;
+            _conversaRepositoryMock.Setup(r => r.BuscaPorTelefone(conversa.CON_TELEFONE)).ReturnsAsync(conversa);
+            _clienteServiceMock.Setup(s => s.BuscaPorCpf("12345678900")).ReturnsAsync(new Cliente { CLI_MOTIVO_RECUSA = "CNPJ baixado" });
+
+            await Enviar(conversa.CON_TELEFONE, "blz");
+
+            _envioServiceMock.Verify(e => e.EnviarMensagem(conversa.CON_TELEFONE, MensagensBot.CadastroRecusado("CNPJ baixado")), Times.Once);
+        }
+
+        [Fact]
+        public async Task Recusado_OpcaoInvalidaSemMotivo_UsaOpcaoRecusaInvalida()
+        {
+            var conversa = NovaConversa(EtapaConversa.AguardandoAprovacao);
+            conversa.CON_ULTIMA_MENSAGEM = BotService.MarcaRecusado;
+            _conversaRepositoryMock.Setup(r => r.BuscaPorTelefone(conversa.CON_TELEFONE)).ReturnsAsync(conversa);
+
+            await Enviar(conversa.CON_TELEFONE, "blz");
+
+            _envioServiceMock.Verify(e => e.EnviarMensagem(conversa.CON_TELEFONE, MensagensBot.OpcaoRecusaInvalida), Times.Once);
+        }
+
+        [Fact]
+        public async Task Recusado_DepoisDoAtendente_BotFicaCalado()
+        {
+            var conversa = NovaConversa(EtapaConversa.AguardandoAprovacao);
+            conversa.CON_ULTIMA_MENSAGEM = BotService.MarcaRecusado;
+            _conversaRepositoryMock.Setup(r => r.BuscaPorTelefone(conversa.CON_TELEFONE)).ReturnsAsync(conversa);
+
+            await Enviar(conversa.CON_TELEFONE, "2");
+            await Enviar(conversa.CON_TELEFONE, "preciso de ajuda");
+            await Enviar(conversa.CON_TELEFONE, "1");
+
+            _envioServiceMock.Verify(e => e.EnviarMensagem(conversa.CON_TELEFONE, It.IsAny<string>()), Times.Once);
+            conversa.CON_ETAPA.Should().Be(EtapaConversa.AguardandoAprovacao);
+        }
+
+        [Fact]
+        public async Task Confirmacao_SemClicodigo_VoltaParaCpf()
+        {
+            var c = NovaConversa(EtapaConversa.AguardandoConfirmacaoPedido);
+            c.CON_PEDCODIGO = 42;
+            _conversaRepositoryMock.Setup(r => r.BuscaPorTelefone(c.CON_TELEFONE)).ReturnsAsync(c);
+
+            await Enviar(c.CON_TELEFONE, "1");
+
+            c.CON_ETAPA.Should().Be(EtapaConversa.AguardandoCpf);
+            _envioServiceMock.Verify(e => e.EnviarMensagem(c.CON_TELEFONE, MensagensBot.ErroIdentificacaoCliente), Times.Once);
+            _pedidosCatalogoMock.Verify(p => p.ConfirmarAsync(It.IsAny<int>(), It.IsAny<int>()), Times.Never);
         }
 
         [Fact]
