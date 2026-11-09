@@ -23,6 +23,9 @@ builder.Services.AddMemoryCache();
 builder.Services.AddScoped<IConversaRepository, ConversaRepository>();
 builder.Services.AddScoped<IClienteRepository, ClienteRepository>();
 builder.Services.AddScoped<IPedidoRepository, PedidoRepository>();
+builder.Services.AddScoped<IPedidoCatalogoRepository, PedidoCatalogoRepository>();
+builder.Services.AddScoped<IEventoBotRepository, EventoBotRepository>();
+builder.Services.AddScoped<EventoBotProcessor>();
 
 builder.Services.AddScoped<IClienteService, ClienteService>();
 builder.Services.AddScoped<IPedidoService, PedidoService>();
@@ -58,6 +61,20 @@ builder.Services.AddHttpClient<IMidiaService, MidiaService>(client =>
 {
     client.Timeout = TimeSpan.FromSeconds(10);
 });
+
+builder.Services.AddOptions<IntegBlindSettings>()
+    .Bind(builder.Configuration.GetSection("IntegBlind"))
+    .Validate(s => s.EhValido(), "IntegBlind__Url e IntegBlind__Secret são obrigatórios.")
+    .ValidateOnStart();
+builder.Services.Configure<EventoBotSettings>(builder.Configuration.GetSection("EventoBot"));
+
+builder.Services.AddHttpClient<IIntegBlindClient, IntegBlindClient>(c => c.Timeout = TimeSpan.FromSeconds(10));
+builder.Services.AddHttpClient<ICepService, ViaCepService>(c =>
+{
+    c.BaseAddress = new Uri("https://viacep.com.br/");
+    c.Timeout = TimeSpan.FromSeconds(5);
+});
+builder.Services.AddHostedService<EventoBotWorker>();
 
 builder.Services.AddScoped<IBotService, BotService>();
 
