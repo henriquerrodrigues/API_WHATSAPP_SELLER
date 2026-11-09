@@ -40,3 +40,6 @@ publish/
 *.trx
 *.coverage
 *.coveragexml
+bin/
+obj/
+_pasta_duplicada_backup/
