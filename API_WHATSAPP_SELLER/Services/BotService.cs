@@ -2,6 +2,7 @@
 using API_WHATSAPP_SELLER.Interfaces;
 using API_WHATSAPP_SELLER.Models;
 using API_WHATSAPP_SELLER.Models.Enum;
+using Microsoft.Extensions.Caching.Memory;
 using System.Linq;
 
 namespace API_WHATSAPP_SELLER.Services
@@ -21,7 +22,15 @@ namespace API_WHATSAPP_SELLER.Services
         private readonly IPedidoService _pedidoService;
         private readonly IClienteRepository _clienteRepository;
         private readonly IMidiaService _midiaService;
+        private readonly ICepService _cep;
+        private readonly IIntegBlindClient _integBlind;
+        private readonly IPedidoCatalogoRepository _pedidosCatalogo;
+        private readonly IMemoryCache _cache;
         private readonly ILogger<BotService> _logger;
+
+        public const string MarcaRecusado = "recusado";
+        public const string MarcaRefazendo = "{\"Refazendo\":true}";
+        private static readonly TimeSpan JanelaAvisoAnalise = TimeSpan.FromMinutes(30);
 
         public BotService(
             IEnvioMensagemService envioService,
@@ -30,6 +39,10 @@ namespace API_WHATSAPP_SELLER.Services
             IPedidoService pedidoService,
             IClienteRepository clienteRepository,
             IMidiaService midiaService,
+            ICepService cepService,
+            IIntegBlindClient integBlind,
+            IPedidoCatalogoRepository pedidosCatalogo,
+            IMemoryCache cache,
             ILogger<BotService> logger)
         {
             _envioService = envioService;
@@ -38,6 +51,10 @@ namespace API_WHATSAPP_SELLER.Services
             _pedidoService = pedidoService;
             _clienteRepository = clienteRepository;
             _midiaService = midiaService;
+            _cep = cepService;
+            _integBlind = integBlind;
+            _pedidosCatalogo = pedidosCatalogo;
+            _cache = cache;
             _logger = logger;
         }
 
@@ -87,8 +104,20 @@ namespace API_WHATSAPP_SELLER.Services
                     await ProcessarEmail(conversa, texto);
                     break;
 
+                case EtapaConversa.AguardandoCep:
+                    await ProcessarCep(conversa, texto);
+                    break;
+
+                case EtapaConversa.AguardandoNumero:
+                    await ProcessarNumero(conversa, texto);
+                    break;
+
                 case EtapaConversa.AguardandoFotoFachada:
                     await ProcessarFotoFachada(conversa, mensagem.Midia);
+                    break;
+
+                case EtapaConversa.AguardandoAprovacao:
+                    await ProcessarEmAnalise(conversa, texto);
                     break;
 
                 case EtapaConversa.MenuCliente:
@@ -167,12 +196,7 @@ namespace API_WHATSAPP_SELLER.Services
             {
                 conversa.CON_CPF = cliente.CLI_CPFCNPJ;
                 conversa.CON_CLICODIGO = cliente.CLI_CODIGO;
-                conversa.CON_ETAPA = EtapaConversa.MenuCliente;
-
-                await _conversaRepository.Atualizar(conversa);
-
-                await Responder(conversa.CON_TELEFONE, MensagensBot.ClienteEncontrado(cliente.CLI_NOME));
-
+                await IrParaEtapaDoStatus(conversa, cliente);
                 return;
             }
 
@@ -182,6 +206,29 @@ namespace API_WHATSAPP_SELLER.Services
             await _conversaRepository.Atualizar(conversa);
 
             await Responder(conversa.CON_TELEFONE, MensagensBot.CadastroNaoEncontrado);
+        }
+
+        private async Task IrParaEtapaDoStatus(Conversa conversa, Cliente cliente)
+        {
+            switch (cliente.CLI_STATUS_APROVACAO)
+            {
+                case StatusAprovacao.Aprovado:
+                    conversa.CON_ETAPA = EtapaConversa.MenuCliente;
+                    await _conversaRepository.Atualizar(conversa);
+                    await Responder(conversa.CON_TELEFONE, MensagensBot.ClienteEncontrado(cliente.CLI_NOME));
+                    break;
+                case StatusAprovacao.Recusado:
+                    conversa.CON_ETAPA = EtapaConversa.AguardandoAprovacao;
+                    conversa.CON_ULTIMA_MENSAGEM = MarcaRecusado;
+                    await _conversaRepository.Atualizar(conversa);
+                    await Responder(conversa.CON_TELEFONE, MensagensBot.CadastroRecusado(cliente.CLI_MOTIVO_RECUSA ?? "não informado"));
+                    break;
+                default:
+                    conversa.CON_ETAPA = EtapaConversa.AguardandoAprovacao;
+                    await _conversaRepository.Atualizar(conversa);
+                    await Responder(conversa.CON_TELEFONE, MensagensBot.AindaEmAnalise);
+                    break;
+            }
         }
 
         private async Task ProcessarNome(Conversa conversa, string nome)
@@ -209,11 +256,90 @@ namespace API_WHATSAPP_SELLER.Services
             }
 
             conversa.CON_EMAIL = email;
-            conversa.CON_ETAPA = EtapaConversa.AguardandoFotoFachada;
+            conversa.CON_ETAPA = EtapaConversa.AguardandoCep;
+            conversa.CON_ULTIMA_MENSAGEM = null;
 
             await _conversaRepository.Atualizar(conversa);
 
+            await Responder(conversa.CON_TELEFONE, MensagensBot.PedirCep);
+        }
+
+        private async Task ProcessarCep(Conversa conversa, string texto)
+        {
+            var cep = ViaCepService.Normalizar(texto);
+            if (cep == null)
+            {
+                await Responder(conversa.CON_TELEFONE, MensagensBot.CepInvalido);
+                return;
+            }
+            var refazendo = EnderecoParcial.De(conversa.CON_ULTIMA_MENSAGEM).Refazendo;
+            var r = await _cep.ConsultarAsync(cep);
+            if (r.Situacao == SituacaoCep.NaoEncontrado)
+            {
+                await Responder(conversa.CON_TELEFONE, MensagensBot.CepNaoEncontrado);
+                return;
+            }
+            var endereco = r.Endereco ?? new EnderecoParcial { Cep = cep };
+            endereco.Refazendo = refazendo;
+            conversa.CON_ULTIMA_MENSAGEM = endereco.ParaJson();
+            conversa.CON_ETAPA = EtapaConversa.AguardandoNumero;
+            await _conversaRepository.Atualizar(conversa);
+            await Responder(conversa.CON_TELEFONE, r.Situacao == SituacaoCep.Encontrado
+                ? MensagensBot.PedirNumero(endereco)
+                : MensagensBot.PedirNumeroERua);
+        }
+
+        private async Task ProcessarNumero(Conversa conversa, string texto)
+        {
+            texto = texto.Trim();
+            if (texto.Length is 0 or > 120)
+            {
+                await Responder(conversa.CON_TELEFONE, MensagensBot.NumeroInvalido);
+                return;
+            }
+            var endereco = EnderecoParcial.De(conversa.CON_ULTIMA_MENSAGEM);
+            if (string.IsNullOrEmpty(endereco.Logradouro))
+            {
+                // ViaCEP estava fora: o texto inteiro é "rua número, complemento"
+                endereco.Logradouro = texto;
+                endereco.Numero = "";
+                endereco.Complemento = "";
+            }
+            else
+            {
+                (endereco.Numero, endereco.Complemento) = EnderecoParcial.SepararNumero(texto);
+            }
+            conversa.CON_ULTIMA_MENSAGEM = endereco.ParaJson();
+            conversa.CON_ETAPA = EtapaConversa.AguardandoFotoFachada;
+            await _conversaRepository.Atualizar(conversa);
             await Responder(conversa.CON_TELEFONE, MensagensBot.PedirFotoFachada);
+        }
+
+        private async Task ProcessarEmAnalise(Conversa conversa, string texto)
+        {
+            if (conversa.CON_ULTIMA_MENSAGEM == MarcaRecusado)
+            {
+                switch (texto.Trim())
+                {
+                    case "1":
+                        conversa.CON_ETAPA = EtapaConversa.AguardandoCep;
+                        conversa.CON_ULTIMA_MENSAGEM = MarcaRefazendo;
+                        await _conversaRepository.Atualizar(conversa);
+                        await Responder(conversa.CON_TELEFONE, MensagensBot.PedirCep);
+                        return;
+                    case "2":
+                        await Responder(conversa.CON_TELEFONE, MensagensBot.AtendenteVaiFalar);
+                        return;
+                    default:
+                        await Responder(conversa.CON_TELEFONE, MensagensBot.OpcaoRecusaInvalida);
+                        return;
+                }
+            }
+            var chave = $"aviso-analise:{conversa.CON_TELEFONE}";
+            if (_cache.TryGetValue(chave, out _))
+                return;
+            _cache.Set(chave, true, JanelaAvisoAnalise);
+            await Responder(conversa.CON_TELEFONE, MensagensBot.AindaEmAnalise);
         }
 
         // Foto é obrigatória: em qualquer falha a conversa fica em
@@ -223,16 +349,21 @@ namespace API_WHATSAPP_SELLER.Services
             // Cliente já gravado numa tentativa anterior cujo Atualizar da conversa
             // falhou: só vincula, pra não duplicar o cadastro. Envio simultâneo de
             // várias fotos ainda pode duplicar — só UNIQUE em CLI_CPFCNPJ resolve.
-            var existente = await _clienteService.BuscaPorCpf(conversa.CON_CPF!);
-            if (existente != null)
+            var endereco = EnderecoParcial.De(conversa.CON_ULTIMA_MENSAGEM);
+            if (!endereco.Refazendo)
             {
-                conversa.CON_CLICODIGO = existente.CLI_CODIGO;
-                conversa.CON_ETAPA = EtapaConversa.MenuCliente;
+                var existente = await _clienteService.BuscaPorCpf(conversa.CON_CPF!);
+                if (existente != null)
+                {
+                    conversa.CON_CLICODIGO = existente.CLI_CODIGO;
+                    conversa.CON_ETAPA = EtapaConversa.AguardandoAprovacao;
+                    conversa.CON_ULTIMA_MENSAGEM = null;
 
-                await _conversaRepository.Atualizar(conversa);
+                    await _conversaRepository.Atualizar(conversa);
 
-                await Responder(conversa.CON_TELEFONE, MensagensBot.CadastroConcluido);
-                return;
+                    await Responder(conversa.CON_TELEFONE, MensagensBot.CadastroEmAnalise);
+                    return;
+                }
             }
 
             if (midia == null || !TiposFotoAceitos.Contains(midia.ContentType))
@@ -279,10 +410,18 @@ namespace API_WHATSAPP_SELLER.Services
             // com o Bling.
             var cliente = new Cliente
             {
+                CLI_CODIGO = conversa.CON_CLICODIGO ?? 0,
                 CLI_NOME = conversa.CON_NOME,
                 CLI_EMAIL = conversa.CON_EMAIL,
                 CLI_TELEFONE = NormalizarTelefoneCliente(conversa.CON_TELEFONE),
-                CLI_CPFCNPJ = conversa.CON_CPF
+                CLI_CPFCNPJ = conversa.CON_CPF,
+                CLI_CEP = endereco.Cep,
+                CLI_LOGRADOURO = endereco.Logradouro,
+                CLI_NUMERO = endereco.Numero,
+                CLI_COMPLEMENTO = endereco.Complemento,
+                CLI_BAIRRO = endereco.Bairro,
+                CLI_CIDADE = endereco.Cidade,
+                CLI_UF = endereco.Uf
             };
 
             // Content-type da mensagem do Twilio, já validado contra a lista aceita.
@@ -294,24 +433,30 @@ namespace API_WHATSAPP_SELLER.Services
                 FOT_CREATED_AT = DateTime.Now
             };
 
-            int codigoCliente;
             try
             {
-                codigoCliente = await _clienteService.CreateClienteComFotoAsync(cliente, foto);
+                if (endereco.Refazendo && conversa.CON_CLICODIGO.HasValue)
+                {
+                    await _clienteService.RefazerCadastroAsync(cliente, foto);
+                }
+                else
+                {
+                    conversa.CON_CLICODIGO = await _clienteService.CreateClienteComFotoAsync(cliente, foto);
+                }
             }
             catch (Exception ex)
             {
-                _logger.LogError(ex, "Falha ao criar cliente com foto para {Telefone}", conversa.CON_TELEFONE);
+                _logger.LogError(ex, "Falha ao gravar cadastro com foto para {Telefone}", conversa.CON_TELEFONE);
                 await Responder(conversa.CON_TELEFONE, MensagensBot.ErroAoFinalizarCadastro);
                 return;
             }
 
-            conversa.CON_CLICODIGO = codigoCliente;
-            conversa.CON_ETAPA = EtapaConversa.MenuCliente;
+            conversa.CON_ETAPA = EtapaConversa.AguardandoAprovacao;
+            conversa.CON_ULTIMA_MENSAGEM = null;
 
             await _conversaRepository.Atualizar(conversa);
 
-            await Responder(conversa.CON_TELEFONE, MensagensBot.CadastroConcluido);
+            await Responder(conversa.CON_TELEFONE, MensagensBot.CadastroEmAnalise);
         }
 
         // Espelha internal/clienteconversa/domain/telefone.go (NormalizarTelefoneCliente)
