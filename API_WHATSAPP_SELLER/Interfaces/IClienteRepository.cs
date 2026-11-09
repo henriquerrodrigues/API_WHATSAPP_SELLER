@@ -1,4 +1,4 @@
-using API_WHATSAPP_SELLER.Models;
+﻿using API_WHATSAPP_SELLER.Models;
 
 namespace API_WHATSAPP_SELLER.Interfaces
 {
@@ -6,6 +6,7 @@ namespace API_WHATSAPP_SELLER.Interfaces
     {
         Task<int> CreateClienteAsync(Cliente newCliente);
         Task<int> CreateClienteComFotoAsync(Cliente newCliente, FotoCliente foto);
+        Task<bool> RefazerCadastroAsync(Cliente cliente, FotoCliente foto);
         Task<List<Cliente>> GetClientesAsync();
         Task<Cliente> BuscarPorCpf(string cpf);
         Task<Cliente?> GetByTelefoneAsync(string telefone);

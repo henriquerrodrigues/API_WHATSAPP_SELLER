@@ -19,7 +19,9 @@ namespace API_WHATSAPP_SELLER.Repository
                     CLI_TELEFONE,
                     CLI_CPFCNPJ,
                     CLI_CREATED_AT,
-                    CLI_LAST_UPDATED_AT
+                    CLI_LAST_UPDATED_AT,
+                    CLI_CEP, CLI_LOGRADOURO, CLI_NUMERO, CLI_COMPLEMENTO, CLI_BAIRRO, CLI_CIDADE, CLI_UF,
+                    CLI_STATUS_APROVACAO
                 )
                 VALUES
                 (
@@ -28,7 +30,9 @@ namespace API_WHATSAPP_SELLER.Repository
                     @CLI_TELEFONE,
                     @CLI_CPFCNPJ,
                     @CLI_CREATED_AT,
-                    @CLI_LAST_UPDATED_AT
+                    @CLI_LAST_UPDATED_AT,
+                    @CLI_CEP, @CLI_LOGRADOURO, @CLI_NUMERO, @CLI_COMPLEMENTO, @CLI_BAIRRO, @CLI_CIDADE, @CLI_UF,
+                    'pendente'
                 );
 
                 SELECT LAST_INSERT_ID();
@@ -91,6 +95,30 @@ namespace API_WHATSAPP_SELLER.Repository
             return id;
         }
 
+        private const string RefazerClienteSql = @"
+                UPDATE tb_cliente SET
+                    CLI_CEP = @CLI_CEP, CLI_LOGRADOURO = @CLI_LOGRADOURO, CLI_NUMERO = @CLI_NUMERO,
+                    CLI_COMPLEMENTO = @CLI_COMPLEMENTO, CLI_BAIRRO = @CLI_BAIRRO, CLI_CIDADE = @CLI_CIDADE, CLI_UF = @CLI_UF,
+                    CLI_STATUS_APROVACAO = 'pendente', CLI_MOTIVO_RECUSA = NULL,
+                    CLI_STATUS_SINCRONIZACAO = 'pendente', CLI_LAST_UPDATED_AT = NOW()
+                WHERE CLI_CODIGO = @CLI_CODIGO AND CLI_STATUS_APROVACAO = 'recusado'";
+
+        // Volta o cliente recusado para análise com endereço e foto novos. O
+        // IntegBlind vê CLI_STATUS_SINCRONIZACAO='pendente' e atualiza o contato no Bling.
+        public async Task<bool> RefazerCadastroAsync(Cliente cliente, FotoCliente foto)
+        {
+            await using var conn = new MySqlConnection(_configuration.GetConnectionString("WppSellerDB"));
+            await conn.OpenAsync();
+            await using var tx = await conn.BeginTransactionAsync();
+            var linhas = await conn.ExecuteAsync(RefazerClienteSql, cliente, tx);
+            if (linhas == 0)
+                return false;
+            foto.FOT_CLICODIGO = cliente.CLI_CODIGO;
+            await conn.ExecuteAsync(InsertFotoSql, foto, tx);
+            await tx.CommitAsync();
+            return true;
+        }
+
         public async Task<List<Cliente>> GetClientesAsync()
         {
             const string sql = @"
@@ -101,7 +129,9 @@ namespace API_WHATSAPP_SELLER.Repository
                     CLI_TELEFONE,
                     CLI_CPFCNPJ,
                     CLI_CREATED_AT,
-                    CLI_LAST_UPDATED_AT
+                    CLI_LAST_UPDATED_AT,
+                    CLI_STATUS_APROVACAO,
+                    CLI_MOTIVO_RECUSA
                FROM
                     TB_CLIENTE;                    
             ";
@@ -123,7 +153,9 @@ namespace API_WHATSAPP_SELLER.Repository
                     CLI_TELEFONE,
                     CLI_CPFCNPJ,
                     CLI_CREATED_AT,
-                    CLI_LAST_UPDATED_AT
+                    CLI_LAST_UPDATED_AT,
+                    CLI_STATUS_APROVACAO,
+                    CLI_MOTIVO_RECUSA
                FROM
                     tb_cliente
                WHERE 
@@ -146,7 +178,9 @@ namespace API_WHATSAPP_SELLER.Repository
                     CLI_TELEFONE,
                     CLI_CPFCNPJ,
                     CLI_CREATED_AT,
-                    CLI_LAST_UPDATED_AT
+                    CLI_LAST_UPDATED_AT,
+                    CLI_STATUS_APROVACAO,
+                    CLI_MOTIVO_RECUSA
                FROM
                     tb_cliente
                WHERE
@@ -168,7 +202,9 @@ namespace API_WHATSAPP_SELLER.Repository
                     CLI_TELEFONE,
                     CLI_CPFCNPJ,
                     CLI_CREATED_AT,
-                    CLI_LAST_UPDATED_AT
+                    CLI_LAST_UPDATED_AT,
+                    CLI_STATUS_APROVACAO,
+                    CLI_MOTIVO_RECUSA
                FROM
                     tb_cliente
                WHERE 

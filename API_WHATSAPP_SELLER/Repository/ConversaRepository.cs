@@ -36,7 +36,8 @@ namespace API_WHATSAPP_SELLER.Repository
                     CON_NOME,
                     CON_EMAIL,
                     CON_ULTIMA_INTERACAO,
-                    CON_ULTIMA_MENSAGEM
+                    CON_ULTIMA_MENSAGEM,
+                    CON_PEDCODIGO
                 FROM
                     tb_conversa
                 WHERE
@@ -58,6 +59,7 @@ namespace API_WHATSAPP_SELLER.Repository
                         CON_STATUS, 
                         CON_ETAPA, 
                         CON_CPF, 
+                        CON_CLICODIGO, 
                         CON_NOME, 
                         CON_EMAIL, 
                         CON_ULTIMA_INTERACAO
@@ -67,6 +69,7 @@ namespace API_WHATSAPP_SELLER.Repository
                         @CON_STATUS, 
                         @CON_ETAPA, 
                         @CON_CPF, 
+                        @CON_CLICODIGO, 
                         @CON_NOME, 
                         @CON_EMAIL, 
                         NOW() -- O MySQL já grava a data/hora atual automaticamente
@@ -89,6 +92,7 @@ namespace API_WHATSAPP_SELLER.Repository
                     CON_CLICODIGO = @CON_CLICODIGO,
                     CON_NOME = @CON_NOME,
                     CON_EMAIL = @CON_EMAIL,
+                    CON_PEDCODIGO = @CON_PEDCODIGO,
                     CON_ULTIMA_INTERACAO = NOW(),
                     CON_ULTIMA_MENSAGEM = @CON_ULTIMA_MENSAGEM
                 WHERE CON_CODIGO = @CON_CODIGO;";
@@ -98,5 +102,19 @@ namespace API_WHATSAPP_SELLER.Repository
         }
 
 
+
+        // Conversa mais recente do cliente (o worker do outbox não conhece o telefone).
+        public async Task<Conversa?> BuscaPorCliente(int clienteId)
+        {
+            const string sql = @"
+                SELECT CON_CODIGO, CON_TELEFONE, CON_STATUS, CON_ETAPA, CON_CPF, CON_CLICODIGO,
+                       CON_NOME, CON_EMAIL, CON_ULTIMA_INTERACAO, CON_ULTIMA_MENSAGEM, CON_PEDCODIGO
+                FROM tb_conversa
+                WHERE CON_CLICODIGO = @clienteId
+                ORDER BY CON_ULTIMA_INTERACAO DESC
+                LIMIT 1";
+            using var conn = Connection();
+            return await conn.QueryFirstOrDefaultAsync<Conversa>(sql, new { clienteId });
+        }
     }
 }

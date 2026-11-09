@@ -7,5 +7,6 @@ namespace API_WHATSAPP_SELLER.Interfaces
         Task<Conversa?> BuscaPorTelefone(string telefone);
         Task<int> Criar(Conversa conversa);
         Task<int> Atualizar(Conversa conversa);
+        Task<Conversa?> BuscaPorCliente(int clienteId);
     }
 }

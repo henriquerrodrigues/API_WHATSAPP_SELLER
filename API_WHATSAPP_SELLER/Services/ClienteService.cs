@@ -1,4 +1,4 @@
-using API_WHATSAPP_SELLER.Interfaces;
+﻿using API_WHATSAPP_SELLER.Interfaces;
 using API_WHATSAPP_SELLER.Models;
 using System.Text.RegularExpressions;
 
@@ -39,6 +39,9 @@ namespace API_WHATSAPP_SELLER.Services
 
             return await _clienteRepository.CreateClienteComFotoAsync(newCliente, foto);
         }
+
+        public Task<bool> RefazerCadastroAsync(Cliente cliente, FotoCliente foto) =>
+            _clienteRepository.RefazerCadastroAsync(cliente, foto);
 
         public async Task<List<Cliente>> GetClientesAsync()
         {
