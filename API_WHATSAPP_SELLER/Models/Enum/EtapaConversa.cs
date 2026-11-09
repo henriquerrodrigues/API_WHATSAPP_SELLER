@@ -9,6 +9,10 @@
         MenuCliente = 5,
         NovoPedido = 6,
         AcompanhandoPedido = 7,
-        AguardandoFotoFachada = 8
+        AguardandoFotoFachada = 8,
+        AguardandoCep = 9,
+        AguardandoNumero = 10,
+        AguardandoAprovacao = 11,
+        AguardandoConfirmacaoPedido = 12
     }
 }

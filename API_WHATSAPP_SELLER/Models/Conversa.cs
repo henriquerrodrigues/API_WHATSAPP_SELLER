@@ -14,6 +14,7 @@ namespace API_WHATSAPP_SELLER.Models
         public string? CON_EMAIL { get; set; }
         public DateTime CON_ULTIMA_INTERACAO { get; set; }
         public string? CON_ULTIMA_MENSAGEM { get; set; }
+        public int? CON_PEDCODIGO { get; set; }
 
     }
 }
