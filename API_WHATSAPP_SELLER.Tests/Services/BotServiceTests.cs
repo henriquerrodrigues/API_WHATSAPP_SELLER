@@ -952,10 +952,14 @@ namespace API_WHATSAPP_SELLER.Tests.Services
 
             await Enviar(conversa.CON_TELEFONE, "2");
             await Enviar(conversa.CON_TELEFONE, "preciso de ajuda");
-            await Enviar(conversa.CON_TELEFONE, "1");
-
             _envioServiceMock.Verify(e => e.EnviarMensagem(conversa.CON_TELEFONE, It.IsAny<string>()), Times.Once);
             conversa.CON_ETAPA.Should().Be(EtapaConversa.AguardandoAprovacao);
+
+            await Enviar(conversa.CON_TELEFONE, "1");
+
+            conversa.CON_ETAPA.Should().Be(EtapaConversa.AguardandoCep);
+            conversa.CON_ULTIMA_MENSAGEM.Should().Be(BotService.MarcaRefazendo);
+            _envioServiceMock.Verify(e => e.EnviarMensagem(conversa.CON_TELEFONE, MensagensBot.PedirCep), Times.Once);
         }
 
         [Fact]

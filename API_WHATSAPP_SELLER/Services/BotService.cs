@@ -360,7 +360,12 @@ namespace API_WHATSAPP_SELLER.Services
             {
                 var chaveAtendente = $"atendente:{conversa.CON_TELEFONE}";
                 if (_cache.TryGetValue(chaveAtendente, out _))
-                    return; // atendente humano já está falando com o cliente
+                {
+                    // Atendente humano já está falando com o cliente: só "1" (refazer) é tratado.
+                    if (texto.Trim() != "1")
+                        return;
+                    _cache.Remove(chaveAtendente);
+                }
                 switch (texto.Trim())
                 {
                     case "1":
